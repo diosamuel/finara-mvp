@@ -129,7 +129,6 @@ export function JournalRecapitulation({
       setDetailedEntries(periodEntries);
       setIsDetailDialogOpen(true);
     } catch (error) {
-      console.error("Error loading period details:", error);
       toast.error("Gagal memuat detail periode");
     } finally {
       setLoadingDetails(false);
@@ -156,7 +155,6 @@ export function JournalRecapitulation({
       }
       toast.success("PDF berhasil diekspor");
     } catch (error) {
-      console.error("Error exporting PDF:", error);
       toast.error("Gagal export PDF");
     }
   };
@@ -206,11 +204,11 @@ export function JournalRecapitulation({
       // Individual journal entries table
       const entriesTableData = monthEntries.map((entry) => {
         const totalDebit = entry.details.reduce(
-          (sum, detail) => sum + detail.debit,
+          (sum, detail) => sum + Number(detail.debit),
           0,
         );
         const totalKredit = entry.details.reduce(
-          (sum, detail) => sum + detail.kredit,
+          (sum, detail) => sum + Number(detail.kredit),
           0,
         );
         const isBalanced = totalDebit === totalKredit;
@@ -462,11 +460,11 @@ export function JournalRecapitulation({
       // Individual journal entries table
       const entriesTableData = dayEntries.map((entry: JurnalEntry) => {
         const totalDebit = entry.details.reduce(
-          (sum: number, detail) => sum + detail.debit,
+          (sum: number, detail) => sum + Number(detail.debit),
           0,
         );
         const totalKredit = entry.details.reduce(
-          (sum: number, detail) => sum + detail.kredit,
+          (sum: number, detail) => sum + Number(detail.kredit),
           0,
         );
 
@@ -570,7 +568,6 @@ export function JournalRecapitulation({
       );
       toast.success("Detail PDF berhasil diekspor");
     } catch (error) {
-      console.error("Error exporting period detail PDF:", error);
       toast.error("Gagal export detail PDF");
     }
   };
@@ -607,11 +604,11 @@ export function JournalRecapitulation({
 
       const monthData = monthlyData[monthStr];
       monthData.totalDebit += entry.details.reduce(
-        (sum, detail) => sum + detail.debit,
+        (sum, detail) => sum + Number(detail.debit),
         0,
       );
       monthData.totalKredit += entry.details.reduce(
-        (sum, detail) => sum + detail.kredit,
+        (sum, detail) => sum + Number(detail.kredit),
         0,
       );
       monthData.transactionCount += 1;
@@ -959,12 +956,12 @@ export function JournalRecapitulation({
                                   (entry: JurnalEntry) => {
                                     const totalDebit = entry.details.reduce(
                                       (sum: number, detail) =>
-                                        sum + detail.debit,
+                                        sum + Number(detail.debit),
                                       0,
                                     );
                                     const totalKredit = entry.details.reduce(
                                       (sum: number, detail) =>
-                                        sum + detail.kredit,
+                                        sum + Number(detail.kredit),
                                       0,
                                     );
                                     const isBalanced =
@@ -1056,11 +1053,12 @@ export function JournalRecapitulation({
                                 );
                                 return dayEntries.map((entry) => {
                                   const totalDebit = entry.details.reduce(
-                                    (sum, detail) => sum + detail.debit,
+                                    (sum, detail) => sum + Number(detail.debit),
                                     0,
                                   );
                                   const totalKredit = entry.details.reduce(
-                                    (sum, detail) => sum + detail.kredit,
+                                    (sum, detail) =>
+                                      sum + Number(detail.kredit),
                                     0,
                                   );
                                   const isBalanced = totalDebit === totalKredit;

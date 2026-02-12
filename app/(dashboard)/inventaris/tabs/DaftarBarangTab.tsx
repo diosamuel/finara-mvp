@@ -23,14 +23,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import {
-  Plus,
-  Search,
-  Edit,
-  Trash2,
-  Package,
-  AlertTriangle,
-} from "lucide-react";
+import { Plus, Search, Edit, Package, AlertTriangle } from "lucide-react";
 import { StatsGrid } from "@/components/inventory";
 import { Barang, Lokasi } from "../types";
 import { ReactNode } from "react";
@@ -60,7 +53,6 @@ interface DaftarBarangTabProps {
   // Actions
   openTambahDialog: () => void;
   openEditDialog: (item: Barang) => void;
-  handleDelete: (id: string) => void;
 
   // Pagination
   currentPage: number;
@@ -91,7 +83,6 @@ export function DaftarBarangTab({
   getSortIcon,
   openTambahDialog,
   openEditDialog,
-  handleDelete,
   currentPage,
   totalPages,
   setCurrentPage,
@@ -122,7 +113,7 @@ export function DaftarBarangTab({
             },
             {
               title: "Total Nilai",
-              value: `Rp ${originalBarang.reduce((sum, item) => sum + item.stok * item.hargaBeli, 0).toLocaleString("id-ID")}`,
+              value: `Rp ${originalBarang.reduce((sum, item) => sum + Number(item.stok) * Number(item.hargaBeli), 0).toLocaleString("id-ID")}`,
               description: "Berdasarkan harga beli",
               icon: Package,
             },
@@ -301,10 +292,20 @@ export function DaftarBarangTab({
                       </span>
                     </TableCell>
                     <TableCell>
-                      Rp {item.hargaBeli.toLocaleString("id-ID")}
+                      <div
+                        className="truncate"
+                        title={`Rp ${item.hargaBeli.toLocaleString("id-ID")}`}
+                      >
+                        Rp {item.hargaBeli.toLocaleString("id-ID")}
+                      </div>
                     </TableCell>
                     <TableCell>
-                      Rp {item.hargaJual.toLocaleString("id-ID")}
+                      <div
+                        className="truncate"
+                        title={`Rp ${item.hargaJual.toLocaleString("id-ID")}`}
+                      >
+                        Rp {item.hargaJual.toLocaleString("id-ID")}
+                      </div>
                     </TableCell>
                     <TableCell>{item.lokasi.namaLokasi}</TableCell>
                     <TableCell className="text-right">
@@ -315,13 +316,6 @@ export function DaftarBarangTab({
                           onClick={() => openEditDialog(item)}
                         >
                           <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleDelete(item.id)}
-                        >
-                          <Trash2 className="h-4 w-4 text-red-600" />
                         </Button>
                       </div>
                     </TableCell>

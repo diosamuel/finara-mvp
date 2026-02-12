@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { GeneralLedgerData } from "@/types/accounting";
+import logger from "@/lib/logger";
 
 export async function GET(request: Request) {
   try {
@@ -120,9 +121,9 @@ export async function GET(request: Request) {
       // Calculate opening balance based on account type
       for (const detail of openingDetails) {
         if (akun.tipe === "ASSET" || akun.tipe === "EXPENSE") {
-          saldoAwal += detail.debit - detail.kredit;
+          saldoAwal += detail.debit.toNumber() - detail.kredit.toNumber();
         } else {
-          saldoAwal += detail.kredit - detail.debit;
+          saldoAwal += detail.kredit.toNumber() - detail.debit.toNumber();
         }
       }
     }
@@ -130,8 +131,8 @@ export async function GET(request: Request) {
     // Build general ledger entries with running balance
     let runningBalance = saldoAwal;
     const entries = journalDetails.map((detail) => {
-      const debit = detail.debit;
-      const kredit = detail.kredit;
+      const debit = detail.debit.toNumber();
+      const kredit = detail.kredit.toNumber();
 
       // Calculate running balance based on account type
       if (akun.tipe === "ASSET" || akun.tipe === "EXPENSE") {
@@ -175,7 +176,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Error fetching general ledger:", error);
+    logger.error("Error fetching general ledger:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

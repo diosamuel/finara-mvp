@@ -7,6 +7,7 @@ import {
   createJournalEntryForExpense,
   reverseJournalEntry,
 } from "@/lib/accounting-utils";
+import logger from "@/lib/logger";
 
 // PUT /api/pengeluaran/[id] - Update expense
 export async function PUT(
@@ -87,7 +88,7 @@ export async function PUT(
       });
 
       // If amount changed, reverse old journal entry and create new one
-      if (currentExpense.jumlah !== parseFloat(jumlah)) {
+      if (currentExpense.jumlah.toNumber() !== parseFloat(jumlah)) {
         // Find and reverse the old journal entry
         const oldJournalEntry = await tx.jurnalEntry.findFirst({
           where: {
@@ -108,7 +109,7 @@ export async function PUT(
             session.user.id,
           );
         } catch (journalError) {
-          console.error(
+          logger.error(
             "Error creating journal entry for updated expense:",
             journalError,
           );
@@ -124,7 +125,7 @@ export async function PUT(
           action: "UPDATE",
           entity: "PENGELUARAN",
           entityId: updatedExpense.id,
-          description: `Updated expense: ${updatedExpense.deskripsi} - Rp ${updatedExpense.jumlah.toLocaleString("id-ID")}`,
+          description: `Updated expense: ${updatedExpense.deskripsi} - Rp ${updatedExpense.jumlah.toNumber().toLocaleString("id-ID")}`,
         },
       });
 
@@ -133,7 +134,7 @@ export async function PUT(
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Error updating expense:", error);
+    logger.error("Error updating expense:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },
@@ -193,7 +194,7 @@ export async function DELETE(
           action: "DELETE",
           entity: "PENGELUARAN",
           entityId: id,
-          description: `Deleted expense: ${expense.deskripsi} - Rp ${expense.jumlah.toLocaleString("id-ID")}`,
+          description: `Deleted expense: ${expense.deskripsi} - Rp ${expense.jumlah.toNumber().toLocaleString("id-ID")}`,
         },
       });
 
@@ -202,7 +203,7 @@ export async function DELETE(
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Error deleting expense:", error);
+    logger.error("Error deleting expense:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

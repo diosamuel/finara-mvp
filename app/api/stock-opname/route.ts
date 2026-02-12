@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { generateTransactionNumber } from "@/lib/transaction-number";
 import { createJournalEntryForStockAdjustment } from "@/lib/accounting-utils";
 import { z } from "zod";
+import logger from "@/lib/logger";
 
 const stockOpnameSchema = z.object({
   barangId: z.string().min(1, "Barang harus dipilih"),
@@ -56,7 +58,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(adjustments);
   } catch (error) {
-    console.error("Error fetching stock adjustments:", error);
+    logger.error("Error fetching stock adjustments:", error);
     return NextResponse.json(
       { error: "Failed to fetch stock adjustments" },
       { status: 500 },
@@ -70,6 +72,18 @@ export async function POST(request: NextRequest) {
     const session = await getServerSession(authOptions);
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Verify user exists in database (in case of DB reset with active session)
+    const userExists = await prisma.user.findUnique({
+      where: { id: session.user.id },
+    });
+
+    if (!userExists) {
+      return NextResponse.json(
+        { error: "User session invalid. Please login again." },
+        { status: 401 },
+      );
     }
 
     const body = await request.json();
@@ -89,61 +103,70 @@ export async function POST(request: NextRequest) {
     }
 
     // Verify system stock matches
-    if (barang.stok !== validatedData.stokSistem) {
+    if (barang.stok.toNumber() !== validatedData.stokSistem) {
       return NextResponse.json(
         {
-          error: `Stok sistem tidak sesuai. Sistem: ${barang.stok}, Input: ${validatedData.stokSistem}`,
+          error: `Stok sistem tidak sesuai. Sistem: ${barang.stok.toNumber()}, Input: ${validatedData.stokSistem}`,
         },
         { status: 400 },
       );
     }
 
     const adjustmentQty = validatedData.stokFisik - validatedData.stokSistem;
-    const adjustmentAmount = Math.abs(adjustmentQty) * barang.hargaBeli;
+    // Use Decimal for calculation to avoid floating point errors
+    const adjustmentAmountDecimal = barang.hargaBeli.times(
+      Math.abs(adjustmentQty),
+    );
+    const adjustmentAmount = adjustmentAmountDecimal.toNumber();
     const isIncrease = adjustmentQty > 0;
 
-    // Create adjustment transaction and update stock
-    const adjustment = await prisma.$transaction(async (tx) => {
-      // Create adjustment record using TransaksiKeluar
-      const adjustmentTransaksi = await tx.transaksiKeluar.create({
-        data: {
-          nomorTransaksi: generateTransactionNumber("OPN"),
-          barangId: validatedData.barangId,
-          qty: adjustmentQty, // Positive for increase, negative for decrease
-          hargaBarang: barang.hargaBeli,
-          totalNilai: adjustmentAmount,
-          tujuan: "Stock Opname",
-          lokasiId: validatedData.lokasiId,
-          keterangan: `OPNAME - ${validatedData.keterangan} (Sistem: ${validatedData.stokSistem}, Fisik: ${validatedData.stokFisik}, Selisih: ${adjustmentQty > 0 ? "+" : ""}${adjustmentQty})`,
-        },
-        include: {
-          barang: true,
-          lokasi: true,
-        },
-      });
+    // Create adjustment transaction and update stock (increase timeout for accounting operations)
+    const adjustment = await prisma.$transaction(
+      async (tx) => {
+        // Create adjustment record using TransaksiKeluar
+        const adjustmentTransaksi = await tx.transaksiKeluar.create({
+          data: {
+            nomorTransaksi: generateTransactionNumber("OPN"),
+            barangId: validatedData.barangId,
+            qty: adjustmentQty, // Positive for increase, negative for decrease
+            hargaBarang: barang.hargaBeli,
+            totalNilai: adjustmentAmount,
+            tujuan: "Stock Opname",
+            lokasiId: validatedData.lokasiId,
+            keterangan: `OPNAME - ${validatedData.keterangan} (Sistem: ${validatedData.stokSistem}, Fisik: ${validatedData.stokFisik}, Selisih: ${adjustmentQty > 0 ? "+" : ""}${adjustmentQty})`,
+          },
+          include: {
+            barang: true,
+            lokasi: true,
+          },
+        });
 
-      // Update stock to match physical count
-      await tx.barang.update({
-        where: { id: validatedData.barangId },
-        data: {
-          stok: validatedData.stokFisik,
-        },
-      });
+        // Update stock to match physical count
+        await tx.barang.update({
+          where: { id: validatedData.barangId },
+          data: {
+            stok: validatedData.stokFisik,
+          },
+        });
 
-      // Log activity
-      await tx.activityLog.create({
-        data: {
-          userId: session.user.id,
-          userName: session.user.name || "",
-          action: "CREATE",
-          entity: "StockOpname",
-          entityId: adjustmentTransaksi.id,
-          description: `Stock opname ${adjustmentTransaksi.nomorTransaksi} - ${adjustmentTransaksi.barang.nama}: ${validatedData.stokSistem} → ${validatedData.stokFisik} (${adjustmentQty > 0 ? "+" : ""}${adjustmentQty})`,
-        },
-      });
+        // Log activity
+        await tx.activityLog.create({
+          data: {
+            userId: session.user.id,
+            userName: session.user.name || "",
+            action: "CREATE",
+            entity: "StockOpname",
+            entityId: adjustmentTransaksi.id,
+            description: `Stock opname ${adjustmentTransaksi.nomorTransaksi} - ${adjustmentTransaksi.barang.nama}: ${validatedData.stokSistem} → ${validatedData.stokFisik} (${adjustmentQty > 0 ? "+" : ""}${adjustmentQty})`,
+          },
+        });
 
-      return adjustmentTransaksi;
-    });
+        return adjustmentTransaksi;
+      },
+      {
+        timeout: 15000, // Increase timeout to 15 seconds for accounting operations
+      },
+    );
 
     // Create accounting journal entry (critical for balance)
     await createJournalEntryForStockAdjustment(
@@ -161,7 +184,7 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    console.error("Error creating stock adjustment:", error);
+    logger.error("Error creating stock adjustment:", error);
     return NextResponse.json(
       { error: "Failed to create stock adjustment" },
       { status: 500 },

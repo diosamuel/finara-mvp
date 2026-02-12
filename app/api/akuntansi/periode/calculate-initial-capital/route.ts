@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { generateTransactionNumber } from "@/lib/transaction-number";
+import logger from "@/lib/logger";
 
 export async function POST(request: Request) {
   try {
@@ -25,11 +26,11 @@ export async function POST(request: Request) {
     });
 
     const totalInventoryValue = inventoryItems.reduce(
-      (total, item) => total + item.hargaBeli * item.stok,
+      (total, item) => total + item.hargaBeli.toNumber() * item.stok.toNumber(),
       0,
     );
 
-    // Get or create capital account (Modal)
+    // Get or create capital account (Modal Pemilik)
     let capitalAccount = await prisma.akun.findFirst({
       where: {
         kode: "3001", // Standard capital account code
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
       capitalAccount = await prisma.akun.create({
         data: {
           kode: "3001",
-          nama: "Modal",
+          nama: "Modal Pemilik",
           tipe: "EQUITY",
           kategori: "OWNER_EQUITY",
           isActive: true,
@@ -123,6 +124,7 @@ export async function POST(request: Request) {
         deskripsi: "Modal Awal - Persediaan",
         periodeId: defaultPeriod.id,
         userId: session.user.id,
+        isPosted: true, // Mark as posted so it appears in reports
         details: {
           create: [
             // Debit inventory (asset increases)
@@ -165,7 +167,7 @@ export async function POST(request: Request) {
       journalEntry,
     });
   } catch (error) {
-    console.error("Error calculating initial capital:", error);
+    logger.error("Error calculating initial capital:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

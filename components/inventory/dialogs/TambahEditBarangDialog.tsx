@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -37,17 +37,22 @@ interface TambahEditBarangDialogProps {
     satuan: string;
     deskripsi: string;
     lokasiId: string;
+    paymentMethod?: "CASH" | "CREDIT";
+    supplier?: string;
+    supplierId?: string;
+    dueDate?: string;
   };
   setFormData: (data: any) => void;
   formTambahStok: {
     barangId: string;
     qty: number;
     hargaBeli: number;
-    sumber: string;
+    supplierId?: string;
     lokasiId: string;
     keterangan: string;
     reason: "PURCHASE" | "STOCK_OPNAME_SURPLUS" | "INTERNAL_ADJUSTMENT";
     paymentMethod?: "CASH" | "CREDIT";
+    dueDate?: string;
   };
   setFormTambahStok: (data: any) => void;
   barang: Barang[];
@@ -82,6 +87,19 @@ export function TambahEditBarangDialog({
     alamat: "",
   });
   const [lokasiLoading, setLokasiLoading] = useState(false);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [isCreatingSupplier, setIsCreatingSupplier] = useState(false);
+  const [newSupplierName, setNewSupplierName] = useState("");
+
+  // Fetch suppliers when dialog opens
+  useEffect(() => {
+    if (open) {
+      fetch("/api/supplier?isActive=true")
+        .then((res) => res.json())
+        .then((data) => setSuppliers(data))
+        .catch((err) => console.error("Failed to fetch suppliers", err));
+    }
+  }, [open]);
 
   const handleCreateLokasi = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,6 +147,41 @@ export function TambahEditBarangDialog({
       toast.error(error.message || "Terjadi kesalahan");
     } finally {
       setLokasiLoading(false);
+    }
+  };
+
+  const handleCreateSupplier = async () => {
+    if (!newSupplierName.trim()) return;
+    try {
+      const res = await fetch("/api/supplier", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nama: newSupplierName, isActive: true }),
+      });
+      if (res.ok) {
+        const newSupplier = await res.json();
+        setSuppliers([...suppliers, newSupplier]);
+
+        if (editingItem || tambahMode === "new") {
+          setFormData({
+            ...formData,
+            supplierId: newSupplier.id,
+          });
+        } else {
+          setFormTambahStok({
+            ...formTambahStok,
+            supplierId: newSupplier.id,
+          });
+        }
+
+        setIsCreatingSupplier(false);
+        setNewSupplierName("");
+        toast.success("Supplier berhasil dibuat");
+      } else {
+        toast.error("Gagal membuat supplier");
+      }
+    } catch (error) {
+      toast.error("Gagal membuat supplier");
     }
   };
   return (
@@ -214,19 +267,60 @@ export function TambahEditBarangDialog({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="sumber-tambah">Sumber Barang *</Label>
-                  <Input
-                    id="sumber-tambah"
-                    value={formTambahStok.sumber}
-                    onChange={(e) =>
-                      setFormTambahStok({
-                        ...formTambahStok,
-                        sumber: e.target.value,
-                      })
-                    }
-                    placeholder="Contoh: Supplier A, Pembelian Lokal, Transfer Cabang"
-                    required
-                  />
+                  <Label htmlFor="sumber-tambah">
+                    Supplier / Sumber Barang *
+                  </Label>
+                  {isCreatingSupplier ? (
+                    <div className="flex gap-2">
+                      <Input
+                        value={newSupplierName}
+                        onChange={(e) => setNewSupplierName(e.target.value)}
+                        placeholder="Nama Supplier Baru"
+                        autoFocus
+                      />
+                      <Button type="button" onClick={handleCreateSupplier}>
+                        Simpan
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsCreatingSupplier(false)}
+                      >
+                        Batal
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <Select
+                        value={formTambahStok.supplierId || ""}
+                        onValueChange={(value) => {
+                          if (value === "NEW") {
+                            setIsCreatingSupplier(true);
+                          } else {
+                            setFormTambahStok({
+                              ...formTambahStok,
+                              supplierId: value,
+                            });
+                          }
+                        }}
+                        required
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Pilih Supplier" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {suppliers.map((s) => (
+                            <SelectItem key={s.id} value={s.id}>
+                              {s.nama}
+                            </SelectItem>
+                          ))}
+                          <SelectItem value="NEW">
+                            ➕ Tambah Supplier Baru
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -290,6 +384,25 @@ export function TambahEditBarangDialog({
                     </Select>
                   </div>
                 )}
+
+                {formTambahStok.reason === "PURCHASE" &&
+                  formTambahStok.paymentMethod === "CREDIT" && (
+                    <div className="space-y-2">
+                      <Label htmlFor="due-date-tambah">Jatuh Tempo *</Label>
+                      <Input
+                        id="due-date-tambah"
+                        type="date"
+                        value={formTambahStok.dueDate || ""}
+                        onChange={(e) =>
+                          setFormTambahStok({
+                            ...formTambahStok,
+                            dueDate: e.target.value,
+                          })
+                        }
+                        required
+                      />
+                    </div>
+                  )}
 
                 <div className="space-y-2">
                   <Label htmlFor="lokasi-tambah">Lokasi Gudang *</Label>
@@ -417,7 +530,9 @@ export function TambahEditBarangDialog({
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
-                    <Label htmlFor="stok">Stok Awal *</Label>
+                    <Label htmlFor="stok">
+                      {editingItem ? "Stok (Hanya Tambah)" : "Stok Awal *"}
+                    </Label>
                     <Input
                       id="stok"
                       type="number"
@@ -429,8 +544,14 @@ export function TambahEditBarangDialog({
                         })
                       }
                       required
-                      min="0"
+                      min={editingItem ? editingItem.stok : 0}
                     />
+                    {editingItem && (
+                      <p className="text-[10px] text-muted-foreground">
+                        Stok saat ini: {editingItem.stok}. Hanya bisa menambah
+                        stok.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="stokMinimum">Stok Minimum *</Label>
@@ -484,6 +605,127 @@ export function TambahEditBarangDialog({
                     />
                   </div>
                 </div>
+
+                {/* Purchase Details for New Item with Stock OR Stock Increase during Edit */}
+                {((!editingItem && formData.stok > 0) ||
+                  (editingItem && formData.stok > (editingItem.stok || 0))) && (
+                  <div className="space-y-4 p-4 bg-muted/50 rounded-lg border">
+                    <h4 className="font-medium text-sm">
+                      {editingItem
+                        ? "Detail Penambahan Stok"
+                        : "Detail Pembelian Awal"}
+                    </h4>
+                    <div className="space-y-2">
+                      <Label htmlFor="supplier">
+                        Pemasok / Sumber Barang *
+                      </Label>
+                      {isCreatingSupplier ? (
+                        <div className="flex gap-2">
+                          <Input
+                            value={newSupplierName}
+                            onChange={(e) => setNewSupplierName(e.target.value)}
+                            placeholder="Nama Supplier Baru"
+                            autoFocus
+                          />
+                          <Button type="button" onClick={handleCreateSupplier}>
+                            Simpan
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setIsCreatingSupplier(false)}
+                          >
+                            Batal
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <Select
+                            value={formData.supplierId || ""}
+                            onValueChange={(value) => {
+                              if (value === "NEW") {
+                                setIsCreatingSupplier(true);
+                              } else {
+                                setFormData({
+                                  ...formData,
+                                  supplierId: value,
+                                });
+                              }
+                            }}
+                            required
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="Pilih Supplier" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {suppliers.map((s) => (
+                                <SelectItem key={s.id} value={s.id}>
+                                  {s.nama}
+                                </SelectItem>
+                              ))}
+                              <SelectItem value="NEW">
+                                ➕ Tambah Supplier Baru
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="paymentMethod">
+                          Metode Pembayaran *
+                        </Label>
+                        <Select
+                          value={formData.paymentMethod || "CASH"}
+                          onValueChange={(value: "CASH" | "CREDIT") =>
+                            setFormData({ ...formData, paymentMethod: value })
+                          }
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Pilih metode" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="CASH">Tunai</SelectItem>
+                            <SelectItem value="CREDIT">
+                              Kredit / Hutang
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      {formData.paymentMethod === "CREDIT" && (
+                        <div className="space-y-2">
+                          <Label htmlFor="dueDate">Jatuh Tempo *</Label>
+                          <Input
+                            id="dueDate"
+                            type="date"
+                            value={formData.dueDate || ""}
+                            onChange={(e) =>
+                              setFormData({
+                                ...formData,
+                                dueDate: e.target.value,
+                              })
+                            }
+                            required
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-sm text-muted-foreground">
+                      Total {editingItem ? "Penambahan" : "Pembelian"}:{" "}
+                      <span className="font-bold text-foreground">
+                        Rp{" "}
+                        {(
+                          (formData.stok - (editingItem?.stok || 0)) *
+                          formData.hargaBeli
+                        ).toLocaleString("id-ID")}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <Label htmlFor="lokasiId">Lokasi *</Label>

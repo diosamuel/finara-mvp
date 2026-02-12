@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { PeriodClosingData } from "@/types/accounting";
+import logger from "@/lib/logger";
 
 export async function GET(
   request: Request,
@@ -84,22 +85,36 @@ export async function GET(
         detail.deskripsi?.includes("Penutupan akun pendapatan"),
       );
       if (retainedEarningsDetail) {
-        netIncome += retainedEarningsDetail.debit;
+        netIncome += retainedEarningsDetail.debit.toNumber();
       }
 
       const expenseClosingDetail = entry.details.find((detail) =>
         detail.deskripsi?.includes("Penutupan akun beban"),
       );
       if (expenseClosingDetail) {
-        netIncome -= expenseClosingDetail.kredit;
+        netIncome -= expenseClosingDetail.kredit.toNumber();
       }
     }
+
+    const mappedClosingEntries = closingEntries.map((entry) => ({
+      ...entry,
+      details: entry.details.map((detail) => ({
+        ...detail,
+        debit: detail.debit.toNumber(),
+        kredit: detail.kredit.toNumber(),
+      })),
+    }));
+
+    const mappedOpeningBalances = openingBalances.map((balance) => ({
+      ...balance,
+      saldo: balance.saldo.toNumber(),
+    }));
 
     const result: PeriodClosingData = {
       periodeId,
       periode,
-      closingEntries,
-      openingBalances,
+      closingEntries: mappedClosingEntries as any,
+      openingBalances: mappedOpeningBalances as any,
       netIncome,
       status: "completed",
       closedAt: periode.updatedAt?.toISOString(),
@@ -107,7 +122,7 @@ export async function GET(
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Error fetching period closing status:", error);
+    logger.error("Error fetching period closing status:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

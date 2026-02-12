@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { generateTransactionNumber } from "@/lib/transaction-number";
 import { createJournalEntryForSalesReturn } from "@/lib/accounting-utils";
 import { z } from "zod";
+import logger from "@/lib/logger";
 
 const returPenjualanSchema = z.object({
   transaksiKasirId: z.string().min(1, "Transaksi penjualan harus dipilih"),
@@ -12,7 +13,7 @@ const returPenjualanSchema = z.object({
     .array(
       z.object({
         barangId: z.string(),
-        qty: z.number().int().positive(),
+        qty: z.number().positive(),
       }),
     )
     .min(1, "Minimal 1 item harus diretur"),
@@ -96,20 +97,20 @@ export async function GET(request: NextRequest) {
           : null,
       qty:
         transaksi.itemTransaksi.length > 0
-          ? Math.abs(transaksi.itemTransaksi[0].qty)
+          ? Math.abs(transaksi.itemTransaksi[0].qty.toNumber())
           : 0,
       hargaJual:
         transaksi.itemTransaksi.length > 0
-          ? transaksi.itemTransaksi[0].hargaSatuan
+          ? transaksi.itemTransaksi[0].hargaSatuan.toNumber()
           : 0,
-      totalNilai: Math.abs(transaksi.total),
+      totalNilai: Math.abs(transaksi.total.toNumber()),
       pelanggan: transaksi.catatan?.replace("RETUR: ", "") || "Umum",
       keterangan: transaksi.catatan || "",
     }));
 
     return NextResponse.json(transformedRetur);
   } catch (error) {
-    console.error("Error fetching retur penjualan:", error);
+    logger.error("Error fetching retur penjualan:", error);
     return NextResponse.json(
       { error: "Failed to fetch sales returns" },
       { status: 500 },
@@ -147,9 +148,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Calculate return amounts
+    // Calculate return amounts and validate
     let totalRevenue = 0;
     let totalCOGS = 0;
+
+    // Find previous returns for this transaction to prevent over-returning
+    // We look for transactions with "RETUR [NomorTransaksi]" in the notes
+    const previousReturns = await prisma.transaksiKasir.findMany({
+      where: {
+        catatan: {
+          contains: `RETUR ${originalTransaksi.nomorTransaksi}`,
+        },
+      },
+      include: {
+        itemTransaksi: true,
+      },
+    });
 
     for (const returnItem of validatedData.items) {
       const originalItem = originalTransaksi.itemTransaksi.find(
@@ -165,17 +179,28 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (originalItem.qty < returnItem.qty) {
+      // Calculate already returned quantity
+      let alreadyReturnedQty = 0;
+      for (const prevRetur of previousReturns) {
+        const prevItem = prevRetur.itemTransaksi.find(
+          (item) => item.barangId === returnItem.barangId,
+        );
+        if (prevItem) {
+          alreadyReturnedQty += Math.abs(prevItem.qty.toNumber());
+        }
+      }
+
+      if (alreadyReturnedQty + returnItem.qty > originalItem.qty.toNumber()) {
         return NextResponse.json(
           {
-            error: `Jumlah retur barang ${originalItem.namaBarang} (${returnItem.qty}) melebihi jumlah penjualan (${originalItem.qty})`,
+            error: `Jumlah retur barang ${originalItem.namaBarang} (${returnItem.qty}) melebihi sisa yang bisa diretur (Sisa: ${originalItem.qty.toNumber() - alreadyReturnedQty})`,
           },
           { status: 400 },
         );
       }
 
-      totalRevenue += returnItem.qty * originalItem.hargaSatuan;
-      totalCOGS += returnItem.qty * originalItem.barang.hargaBeli;
+      totalRevenue += returnItem.qty * originalItem.hargaSatuan.toNumber();
+      totalCOGS += returnItem.qty * originalItem.barang.hargaBeli.toNumber();
     }
 
     // Create return transaction and update stock
@@ -192,7 +217,8 @@ export async function POST(request: NextRequest) {
           jumlahBayar: 0,
           kembalian: 0,
           kasirId: session.user.id,
-          catatan: `RETUR - ${validatedData.alasan}${validatedData.catatan ? ` - ${validatedData.catatan}` : ""}`,
+          // Include original transaction number for tracking
+          catatan: `RETUR ${originalTransaksi.nomorTransaksi} - ${validatedData.alasan}${validatedData.catatan ? ` - ${validatedData.catatan}` : ""}`,
         },
       });
 
@@ -207,9 +233,9 @@ export async function POST(request: NextRequest) {
             transaksiKasirId: returnTransaksi.id,
             barangId: returnItem.barangId,
             namaBarang: originalItem!.namaBarang,
-            hargaSatuan: -originalItem!.hargaSatuan, // Negative for return
+            hargaSatuan: -originalItem!.hargaSatuan.toNumber(), // Negative for return
             qty: -returnItem.qty, // Negative for return
-            subtotal: -(returnItem.qty * originalItem!.hargaSatuan),
+            subtotal: -(returnItem.qty * originalItem!.hargaSatuan.toNumber()),
           },
         });
 
@@ -236,23 +262,31 @@ export async function POST(request: NextRequest) {
         },
       });
 
+      // Create accounting journal entry (critical for balance)
+      // Now inside the transaction!
+      await createJournalEntryForSalesReturn(
+        returnTransaksi.nomorTransaksi,
+        totalRevenue,
+        totalCOGS,
+        originalTransaksi.metodePembayaran,
+        session.user.id,
+        tx, // Pass transaction client
+      );
+
       return returnTransaksi;
     });
-
-    // Create accounting journal entry (critical for balance)
-    await createJournalEntryForSalesReturn(
-      retur.nomorTransaksi,
-      totalRevenue,
-      totalCOGS,
-      originalTransaksi.metodePembayaran,
-      session.user.id,
-    );
 
     // Fetch complete return transaction data
     const completeRetur = await prisma.transaksiKasir.findUnique({
       where: { id: retur.id },
       include: {
-        kasir: true,
+        kasir: {
+          select: {
+            id: true,
+            nama: true,
+            username: true,
+          },
+        },
         itemTransaksi: {
           include: {
             barang: true,
@@ -269,7 +303,7 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    console.error("Error creating retur penjualan:", error);
+    logger.error("Error creating retur penjualan:", error);
     return NextResponse.json(
       { error: "Failed to create sales return" },
       { status: 500 },
