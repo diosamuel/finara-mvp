@@ -36,7 +36,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { TabsContent } from "@/components/ui/tabs";
-import { StyledTabs, StyledTabsList, StyledTabsTrigger } from "@/components/ui/styled-tabs";
+import {
+  StyledTabs,
+  StyledTabsList,
+  StyledTabsTrigger,
+} from "@/components/ui/styled-tabs";
 import { Badge } from "@/components/ui/badge";
 import {
   Plus,
@@ -371,10 +375,20 @@ export default function TransaksiPage() {
                               </Badge>
                             </TableCell>
                             <TableCell>
-                              Rp {tr.hargaBeli.toLocaleString("id-ID")}
+                              <div
+                                className="truncate"
+                                title={`Rp ${tr.hargaBeli.toLocaleString("id-ID")}`}
+                              >
+                                Rp {tr.hargaBeli.toLocaleString("id-ID")}
+                              </div>
                             </TableCell>
                             <TableCell className="font-semibold">
-                              Rp {tr.totalNilai.toLocaleString("id-ID")}
+                              <div
+                                className="truncate"
+                                title={`Rp ${tr.totalNilai.toLocaleString("id-ID")}`}
+                              >
+                                Rp {tr.totalNilai.toLocaleString("id-ID")}
+                              </div>
                             </TableCell>
                             <TableCell>{tr.sumber}</TableCell>
                             <TableCell>{tr.lokasi.namaLokasi}</TableCell>
@@ -444,9 +458,14 @@ export default function TransaksiPage() {
                     <TrendingDown className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">
+                    <div
+                      className="text-2xl font-bold truncate"
+                      title={sortedTransaksiKeluar
+                        .reduce((sum, tr) => sum + Number(tr.qty), 0)
+                        .toString()}
+                    >
                       {sortedTransaksiKeluar.reduce(
-                        (sum, tr) => sum + tr.qty,
+                        (sum, tr) => sum + Number(tr.qty),
                         0,
                       )}
                     </div>
@@ -461,10 +480,13 @@ export default function TransaksiPage() {
                     <TrendingDown className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">
+                    <div
+                      className="text-2xl font-bold truncate"
+                      title={`Rp ${sortedTransaksiKeluar.reduce((sum, tr) => sum + Number(tr.totalNilai), 0).toLocaleString("id-ID")}`}
+                    >
                       Rp{" "}
                       {sortedTransaksiKeluar
-                        .reduce((sum, tr) => sum + tr.totalNilai, 0)
+                        .reduce((sum, tr) => sum + Number(tr.totalNilai), 0)
                         .toLocaleString("id-ID")}
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -480,12 +502,19 @@ export default function TransaksiPage() {
                     <TrendingDown className="h-4 w-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-2xl font-bold">
+                    <div
+                      className="text-2xl font-bold truncate"
+                      title={
+                        sortedTransaksiKeluar.length > 0
+                          ? `Rp ${(sortedTransaksiKeluar.reduce((sum, tr) => sum + Number(tr.totalNilai), 0) / sortedTransaksiKeluar.length).toLocaleString("id-ID")}`
+                          : "Rp 0"
+                      }
+                    >
                       Rp{" "}
                       {sortedTransaksiKeluar.length > 0
                         ? (
                             sortedTransaksiKeluar.reduce(
-                              (sum, tr) => sum + tr.totalNilai,
+                              (sum, tr) => sum + Number(tr.totalNilai),
                               0,
                             ) / sortedTransaksiKeluar.length
                           ).toLocaleString("id-ID")
@@ -604,16 +633,22 @@ export default function TransaksiPage() {
                               {format(new Date(tr.tanggal), "dd/MM/yyyy HH:mm")}
                             </TableCell>
                             <TableCell>{tr.barang.nama}</TableCell>
+                            <TableCell>{tr.qty}</TableCell>
                             <TableCell>
-                              <Badge variant="outline">
-                                {tr.qty} {tr.barang.satuan}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>
-                              Rp {tr.hargaBarang.toLocaleString("id-ID")}
+                              <div
+                                className="truncate"
+                                title={`Rp ${tr.hargaBarang.toLocaleString("id-ID")}`}
+                              >
+                                Rp {tr.hargaBarang.toLocaleString("id-ID")}
+                              </div>
                             </TableCell>
                             <TableCell className="font-semibold">
-                              Rp {tr.totalNilai.toLocaleString("id-ID")}
+                              <div
+                                className="truncate"
+                                title={`Rp ${tr.totalNilai.toLocaleString("id-ID")}`}
+                              >
+                                Rp {tr.totalNilai.toLocaleString("id-ID")}
+                              </div>
                             </TableCell>
                             <TableCell>{tr.tujuan}</TableCell>
                             <TableCell>{tr.lokasi.namaLokasi}</TableCell>

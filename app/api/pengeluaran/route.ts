@@ -4,6 +4,8 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { createJournalEntryForExpense } from "@/lib/accounting-utils";
+import { ensureActivePeriod } from "@/lib/period-management";
+import logger from "@/lib/logger";
 
 // GET /api/pengeluaran - Get all expenses
 export async function GET(request: Request) {
@@ -57,7 +59,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(pengeluaran);
   } catch (error) {
-    console.error("Error fetching expenses:", error);
+    logger.error("Error fetching expenses:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },
@@ -96,6 +98,10 @@ export async function POST(request: Request) {
       );
     }
 
+    // Ensure active accounting period (auto-close if needed)
+    const expenseDate = new Date(tanggal);
+    await ensureActivePeriod(expenseDate, session.user.id);
+
     // Create expense and journal entry in transaction
     const result = await prisma.$transaction(async (tx) => {
       const pengeluaran = await tx.pengeluaran.create({
@@ -121,15 +127,8 @@ export async function POST(request: Request) {
       });
 
       // Create journal entry for expense
-      try {
-        await createJournalEntryForExpense(tx, pengeluaran, session.user.id);
-      } catch (journalError) {
-        console.error(
-          "Error creating journal entry for expense:",
-          journalError,
-        );
-        // Don't fail the expense creation if journal entry fails
-      }
+      // Removed try-catch to ensure atomicity. If journal fails, expense creation must rollback.
+      await createJournalEntryForExpense(tx, pengeluaran, session.user.id);
 
       // Log activity
       await tx.activityLog.create({
@@ -139,7 +138,7 @@ export async function POST(request: Request) {
           action: "CREATE",
           entity: "PENGELUARAN",
           entityId: pengeluaran.id,
-          description: `Created expense: ${pengeluaran.deskripsi} - Rp ${pengeluaran.jumlah.toLocaleString("id-ID")}`,
+          description: `Created expense: ${pengeluaran.deskripsi} - Rp ${pengeluaran.jumlah.toNumber().toLocaleString("id-ID")}`,
         },
       });
 
@@ -148,7 +147,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
-    console.error("Error creating expense:", error);
+    logger.error("Error creating expense:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

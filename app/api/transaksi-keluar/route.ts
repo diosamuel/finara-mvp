@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { generateKeluarNumber } from "@/lib/transaction-number";
 import { createJournalEntryForOutgoingTransaction } from "@/lib/accounting-utils";
 import { z } from "zod";
+import logger from "@/lib/logger";
 
 const transaksiKeluarSchema = z.object({
   barangId: z.string().min(1, "Barang harus dipilih"),
@@ -49,7 +50,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(transaksi);
   } catch (error) {
-    console.error("Error fetching transaksi keluar:", error);
+    logger.error("Error fetching transaksi keluar:", error);
     return NextResponse.json(
       { error: "Failed to fetch transactions" },
       { status: 500 },
@@ -63,6 +64,18 @@ export async function POST(request: NextRequest) {
     const session = await getServerSession(authOptions);
     if (!session) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    // Verify user exists
+    const userExists = await prisma.user.findUnique({
+      where: { id: session.user.id },
+    });
+
+    if (!userExists) {
+      return NextResponse.json(
+        { error: "User session invalid. Please relogin." },
+        { status: 401 },
+      );
     }
 
     const body = await request.json();
@@ -89,76 +102,91 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const totalNilai = validatedData.qty * barang.hargaBeli;
+    const totalNilai = validatedData.qty * barang.hargaBeli.toNumber();
 
-    // Create transaction and update stock
-    const transaksi = await prisma.$transaction(async (tx: any) => {
-      const newTransaksi = await tx.transaksiKeluar.create({
-        data: {
-          nomorTransaksi: generateKeluarNumber(),
-          barangId: validatedData.barangId,
-          qty: validatedData.qty,
-          hargaBarang: barang.hargaBeli,
-          totalNilai,
-          tujuan: validatedData.tujuan,
-          lokasiId: validatedData.lokasiId,
-          keterangan: validatedData.keterangan,
-        },
-        include: {
-          barang: true,
-          lokasi: true,
-        },
-      });
-
-      // Update stock
-      await tx.barang.update({
-        where: { id: validatedData.barangId },
-        data: {
-          stok: {
-            decrement: validatedData.qty,
+    // Create transaction and update stock (increase timeout for accounting operations)
+    const transaksi = await prisma.$transaction(
+      async (tx: any) => {
+        // 1. Atomic Stock Check & Update
+        const updateResult = await tx.barang.updateMany({
+          where: {
+            id: validatedData.barangId,
+            stok: { gte: validatedData.qty }, // Atomic check
           },
-        },
-      });
+          data: {
+            stok: { decrement: validatedData.qty },
+          },
+        });
 
-      // Create journal entry for outgoing transaction based on purpose
-      try {
+        if (updateResult.count === 0) {
+          // Re-fetch to give accurate error message
+          const currentBarang = await tx.barang.findUnique({
+            where: { id: validatedData.barangId },
+          });
+          if (!currentBarang) {
+            throw new Error("Barang tidak ditemukan");
+          } else {
+            throw new Error(
+              `Stok ${currentBarang.nama} tidak cukup. Tersedia: ${currentBarang.stok} ${currentBarang.satuan}`,
+            );
+          }
+        }
+
+        const newTransaksi = await tx.transaksiKeluar.create({
+          data: {
+            nomorTransaksi: generateKeluarNumber(),
+            barangId: validatedData.barangId,
+            qty: validatedData.qty,
+            hargaBarang: barang.hargaBeli,
+            totalNilai,
+            tujuan: validatedData.tujuan,
+            lokasiId: validatedData.lokasiId,
+            keterangan: validatedData.keterangan,
+          },
+          include: {
+            barang: true,
+            lokasi: true,
+          },
+        });
+
+        // Create journal entry for outgoing transaction based on purpose
+        // Removed try-catch to ensure atomicity
         const journalEntry = await createJournalEntryForOutgoingTransaction(
           newTransaksi.id,
           totalNilai,
           validatedData.tujuan,
           session.user.id,
+          tx, // Pass transaction client
         );
+
         if (journalEntry) {
-          console.log(
+          logger.info(
             `Journal entry created for outgoing transaction: ${journalEntry.nomorJurnal}`,
           );
         } else {
-          console.log(
+          logger.info(
             `No journal entry needed for warehouse transfer: ${newTransaksi.nomorTransaksi}`,
           );
         }
-      } catch (journalError) {
-        console.error(
-          "Failed to create journal entry for outgoing transaction:",
-          journalError,
-        );
-        // Don't fail the transaction if journal creation fails
-      }
 
-      // Log activity
-      await tx.activityLog.create({
-        data: {
-          userId: session.user.id,
-          userName: session.user.name || "",
-          action: "CREATE",
-          entity: "TransaksiKeluar",
-          entityId: newTransaksi.id,
-          description: `Barang keluar ${newTransaksi.nomorTransaksi} - ${newTransaksi.barang.nama} (${validatedData.qty} ${newTransaksi.barang.satuan})`,
-        },
-      });
+        // Log activity
+        await tx.activityLog.create({
+          data: {
+            userId: session.user.id,
+            userName: session.user.name || "",
+            action: "CREATE",
+            entity: "TransaksiKeluar",
+            entityId: newTransaksi.id,
+            description: `Barang keluar ${newTransaksi.nomorTransaksi} - ${newTransaksi.barang.nama} (${validatedData.qty} ${newTransaksi.barang.satuan})`,
+          },
+        });
 
-      return newTransaksi;
-    });
+        return newTransaksi;
+      },
+      {
+        timeout: 15000, // Increase timeout to 15 seconds for accounting operations
+      },
+    );
 
     return NextResponse.json(transaksi, { status: 201 });
   } catch (error) {
@@ -168,7 +196,14 @@ export async function POST(request: NextRequest) {
         { status: 400 },
       );
     }
-    console.error("Error creating transaksi keluar:", error);
+
+    const errorMessage =
+      error instanceof Error ? error.message : "Failed to create transaction";
+    if (errorMessage.includes("Stok") || errorMessage.includes("tidak cukup")) {
+      return NextResponse.json({ error: errorMessage }, { status: 400 });
+    }
+
+    logger.error("Error creating transaksi keluar:", error);
     return NextResponse.json(
       { error: "Failed to create transaction" },
       { status: 500 },

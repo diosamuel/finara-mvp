@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { generateTransactionNumber } from "@/lib/transaction-number";
 import { PeriodClosingData } from "@/types/accounting";
+import logger from "@/lib/logger";
 
 export async function POST(
   request: Request,
@@ -88,7 +89,8 @@ export async function POST(
         });
 
         const balance = details.reduce(
-          (sum, detail) => sum + detail.kredit - detail.debit,
+          (sum, detail) =>
+            sum + detail.kredit.toNumber() - detail.debit.toNumber(),
           0,
         );
         return { akun, balance };
@@ -106,7 +108,8 @@ export async function POST(
         });
 
         const balance = details.reduce(
-          (sum, detail) => sum + detail.debit - detail.kredit,
+          (sum, detail) =>
+            sum + detail.debit.toNumber() - detail.kredit.toNumber(),
           0,
         );
         return { akun, balance };
@@ -268,9 +271,9 @@ export async function POST(
             let balance = 0;
             for (const detail of details) {
               if (akun.tipe === "ASSET" || akun.tipe === "EXPENSE") {
-                balance += detail.debit - detail.kredit;
+                balance += detail.debit.toNumber() - detail.kredit.toNumber();
               } else {
-                balance += detail.kredit - detail.debit;
+                balance += detail.kredit.toNumber() - detail.debit.toNumber();
               }
             }
 
@@ -331,7 +334,7 @@ export async function POST(
 
     return NextResponse.json(result, { status: 201 });
   } catch (error) {
-    console.error("Error closing period:", error);
+    logger.error("Error closing period:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

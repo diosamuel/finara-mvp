@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
 import { IncomeStatementData } from "@/types/accounting";
+import logger from "@/lib/logger";
 
 export async function GET(request: Request) {
   try {
@@ -18,6 +19,8 @@ export async function GET(request: Request) {
 
     const { searchParams } = new URL(request.url);
     const periodeId = searchParams.get("periodeId");
+    const startDate = searchParams.get("startDate");
+    const endDate = searchParams.get("endDate");
 
     // Get period info if specified
     let periode = null;
@@ -25,6 +28,36 @@ export async function GET(request: Request) {
       periode = await prisma.periodeAkuntansi.findUnique({
         where: { id: periodeId },
       });
+    }
+
+    // Determine date filter for transactions
+    let dateFilter: any = {};
+    if (startDate && endDate) {
+      // Set start date to beginning of day (00:00:00)
+      const startDateTime = new Date(startDate);
+      startDateTime.setHours(0, 0, 0, 0);
+
+      // Set end date to end of day (23:59:59)
+      const endDateTime = new Date(endDate);
+      endDateTime.setHours(23, 59, 59, 999);
+
+      dateFilter = {
+        gte: startDateTime,
+        lte: endDateTime,
+      };
+
+      logger.info("Date filter applied for Laba Rugi", {
+        startDate,
+        endDate,
+        startDateTime,
+        endDateTime,
+        periodeId,
+      });
+    } else if (periode) {
+      dateFilter = {
+        gte: periode.tanggalMulai,
+        lte: periode.tanggalAkhir,
+      };
     }
 
     // Get all active accounts with their balances
@@ -41,10 +74,20 @@ export async function GET(request: Request) {
           akunId: akun.id,
         };
 
+        // Build jurnal filter based on available parameters
+        const jurnalFilter: any = {};
+
+        if (Object.keys(dateFilter).length > 0) {
+          jurnalFilter.tanggal = dateFilter;
+        }
+
         if (periode) {
-          balanceWhere.jurnal = {
-            periodeId: periode.id,
-          };
+          jurnalFilter.periodeId = periode.id;
+        }
+
+        // Only add jurnal filter if we have conditions
+        if (Object.keys(jurnalFilter).length > 0) {
+          balanceWhere.jurnal = jurnalFilter;
         }
 
         const details = await prisma.jurnalDetail.findMany({
@@ -60,10 +103,10 @@ export async function GET(request: Request) {
         for (const detail of details) {
           if (akun.tipe === "REVENUE") {
             // Revenue: credit balance (kredit - debit)
-            balance += detail.kredit - detail.debit;
+            balance += detail.kredit.toNumber() - detail.debit.toNumber();
           } else if (akun.tipe === "EXPENSE") {
             // Expense: debit balance (debit - kredit)
-            balance += detail.debit - detail.kredit;
+            balance += detail.debit.toNumber() - detail.kredit.toNumber();
           }
         }
 
@@ -105,7 +148,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json(result);
   } catch (error) {
-    console.error("Error fetching income statement:", error);
+    logger.error("Error fetching income statement:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

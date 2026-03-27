@@ -22,6 +22,22 @@ export interface Lokasi {
   alamat?: string;
 }
 
+export interface TransaksiMasuk {
+  id: string;
+  nomorTransaksi: string;
+  tanggal: string;
+  qty: number;
+  hargaBeli: number;
+  totalNilai: number;
+  supplier?: {
+    id: string;
+    nama: string;
+  };
+  keterangan?: string;
+  barang: Barang;
+  lokasi: Lokasi;
+}
+
 export interface TransaksiKeluar {
   id: string;
   nomorTransaksi: string;
@@ -41,7 +57,10 @@ export interface ItemTransaksiKasir {
   qty: number;
   hargaSatuan: number;
   subtotal: number;
-  barang: Barang;
+  barangId: string;
+  barang: {
+    satuan: string;
+  };
 }
 
 export interface TransaksiKasir {
@@ -50,6 +69,11 @@ export interface TransaksiKasir {
   tanggal: string;
   total: number;
   metodePembayaran: string;
+  belumDiambil: boolean;
+  namaPelanggan?: string;
+  nomorHpPelanggan?: string;
+  alamatPelanggan?: string;
+  catatan?: string;
   kasir: {
     id: string;
     nama: string;

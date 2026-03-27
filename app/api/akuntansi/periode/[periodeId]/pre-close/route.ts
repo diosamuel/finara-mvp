@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth-options";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/permissions";
+import logger from "@/lib/logger";
 
 interface PreCloseValidation {
   isValid: boolean;
@@ -77,11 +78,11 @@ export async function GET(
 
     const unbalancedJournals = allJournals.filter((journal) => {
       const totalDebit = journal.details.reduce(
-        (sum, detail) => sum + detail.debit,
+        (sum, detail) => sum + detail.debit.toNumber(),
         0,
       );
       const totalKredit = journal.details.reduce(
-        (sum, detail) => sum + detail.kredit,
+        (sum, detail) => sum + detail.kredit.toNumber(),
         0,
       );
       return Math.abs(totalDebit - totalKredit) > 0.01; // Allow for small floating point differences
@@ -111,7 +112,8 @@ export async function GET(
         });
 
         const balance = details.reduce(
-          (sum, detail) => sum + detail.kredit - detail.debit,
+          (sum, detail) =>
+            sum + detail.kredit.toNumber() - detail.debit.toNumber(),
           0,
         );
         return { akun, balance };
@@ -129,7 +131,8 @@ export async function GET(
         });
 
         const balance = details.reduce(
-          (sum, detail) => sum + detail.debit - detail.kredit,
+          (sum, detail) =>
+            sum + detail.debit.toNumber() - detail.kredit.toNumber(),
           0,
         );
         return { akun, balance };
@@ -200,7 +203,7 @@ export async function GET(
 
     return NextResponse.json(validation);
   } catch (error) {
-    console.error("Error validating period pre-close:", error);
+    logger.error("Error validating period pre-close:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },
