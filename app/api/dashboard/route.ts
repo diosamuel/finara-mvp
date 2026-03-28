@@ -13,6 +13,7 @@ import {
   endOfYear,
   subDays,
 } from "date-fns";
+import logger from "@/lib/logger";
 
 export async function GET(request: Request) {
   try {
@@ -118,12 +119,14 @@ export async function GET(request: Request) {
         tanggal: "desc",
       },
       include: {
-        kasir: true,
-        itemTransaksi: {
-          include: {
-            barang: true,
+        kasir: {
+          select: {
+            id: true,
+            nama: true,
+            username: true,
           },
         },
+        itemTransaksi: true,
       },
     });
 
@@ -225,7 +228,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       stats: {
-        totalPenjualan: penjualan._sum.total || 0,
+        totalPenjualan: penjualan._sum.total?.toNumber() || 0,
         totalTransaksi: penjualan._count,
         barangStokRendah,
         totalBarangMasuk: barangMasuk,
@@ -237,7 +240,7 @@ export async function GET(request: Request) {
       dailyRevenueData,
     });
   } catch (error) {
-    console.error("Dashboard API error:", error);
+    logger.error("Dashboard API error:", error);
     return NextResponse.json(
       { error: "Internal server error" },
       { status: 500 },

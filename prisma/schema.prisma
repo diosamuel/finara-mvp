@@ -57,10 +57,10 @@ model Barang {
   nama         String
   sku          String?  @unique
   kategori     String
-  stok         Int      @default(0)
-  stokMinimum  Int      @default(10)
-  hargaBeli    Float
-  hargaJual    Float
+  stok         Decimal  @default(0) @db.Decimal(10, 3)
+  stokMinimum  Decimal  @default(10) @db.Decimal(10, 3)
+  hargaBeli    Decimal  @db.Decimal(15, 2)
+  hargaJual    Decimal  @db.Decimal(15, 2)
   satuan       String   @default("pcs")
   deskripsi    String?
   lokasiId     String
@@ -82,20 +82,28 @@ model TransaksiKasir {
   id              String   @id @default(cuid())
   nomorTransaksi  String   @unique
   tanggal         DateTime @default(now())
-  subtotal        Float
-  pajak           Float    @default(0)
-  diskon          Float    @default(0)
-  total           Float
+  subtotal        Decimal  @db.Decimal(15, 2)
+  pajak           Decimal  @default(0) @db.Decimal(15, 2)
+  diskon          Decimal  @default(0) @db.Decimal(15, 2)
+  total           Decimal  @db.Decimal(15, 2)
   metodePembayaran String  @default("tunai")
-  jumlahBayar     Float
-  kembalian       Float
+  jumlahBayar     Decimal  @db.Decimal(15, 2)
+  kembalian       Decimal  @db.Decimal(15, 2)
   kasirId         String
   catatan         String?
+  // Data pelanggan untuk kredit atau pending pickup
+  namaPelanggan   String?
+  nomorHpPelanggan String?
+  alamatPelanggan String?
+  // Pending pickup flag
+  belumDiambil    Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   
   kasir         User            @relation(fields: [kasirId], references: [id])
   itemTransaksi ItemTransaksi[]
+  transaksiKeluar TransaksiKeluar[]
+  piutang       Piutang?
   
   @@index([tanggal])
   @@index([kasirId])
@@ -108,9 +116,9 @@ model ItemTransaksi {
   transaksiKasirId  String
   barangId          String
   namaBarang        String
-  hargaSatuan       Float
-  qty               Int
-  subtotal          Float
+  hargaSatuan       Decimal  @db.Decimal(15, 2)
+  qty               Decimal  @db.Decimal(10, 3)
+  subtotal          Decimal  @db.Decimal(15, 2)
   createdAt         DateTime @default(now())
   
   transaksiKasir TransaksiKasir @relation(fields: [transaksiKasirId], references: [id], onDelete: Cascade)
@@ -121,27 +129,53 @@ model ItemTransaksi {
   @@map("item_transaksi")
 }
 
+// Supplier/Vendor Management
+model Supplier {
+  id              String   @id @default(cuid())
+  kode            String   @unique
+  nama            String
+  alamat          String?
+  nomorTelepon    String?
+  email           String?
+  namaKontak      String?
+  kategori        String?  // Distributor, Supplier, Manufacturer, etc.
+  keterangan      String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  transaksiMasuk  TransaksiMasuk[]
+  hutang          Hutang[]
+  
+  @@index([nama])
+  @@index([isActive])
+  @@map("supplier")
+}
+
 // Incoming Goods Transaction
 model TransaksiMasuk {
   id              String   @id @default(cuid())
   nomorTransaksi  String   @unique
   tanggal         DateTime @default(now())
   barangId        String
-  qty             Int
-  hargaBeli       Float
-  totalNilai      Float
-  sumber          String
+  qty             Decimal  @db.Decimal(10, 3)
+  hargaBeli       Decimal  @db.Decimal(15, 2)
+  totalNilai      Decimal  @db.Decimal(15, 2)
+  supplierId      String?  // Now linked to Supplier table
   lokasiId        String
   keterangan      String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   
-  barang Barang @relation(fields: [barangId], references: [id])
-  lokasi Lokasi @relation(fields: [lokasiId], references: [id])
+  barang    Barang    @relation(fields: [barangId], references: [id])
+  lokasi    Lokasi    @relation(fields: [lokasiId], references: [id])
+  supplier  Supplier? @relation(fields: [supplierId], references: [id])
+  hutang    Hutang?
   
   @@index([tanggal])
   @@index([barangId])
   @@index([lokasiId])
+  @@index([supplierId])
   @@map("transaksi_masuk")
 }
 
@@ -151,21 +185,25 @@ model TransaksiKeluar {
   nomorTransaksi  String   @unique
   tanggal         DateTime @default(now())
   barangId        String
-  qty             Int
-  hargaBarang     Float
-  totalNilai      Float
+  qty             Decimal  @db.Decimal(10, 3)
+  hargaBarang     Decimal  @db.Decimal(15, 2)
+  totalNilai      Decimal  @db.Decimal(15, 2)
   tujuan          String
   lokasiId        String
   keterangan      String?
+  // Relasi ke TransaksiKasir jika transaksi ini berasal dari kasir
+  transaksiKasirId String?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   
-  barang Barang @relation(fields: [barangId], references: [id])
-  lokasi Lokasi @relation(fields: [lokasiId], references: [id])
+  barang         Barang          @relation(fields: [barangId], references: [id])
+  lokasi         Lokasi          @relation(fields: [lokasiId], references: [id])
+  transaksiKasir TransaksiKasir? @relation(fields: [transaksiKasirId], references: [id])
   
   @@index([tanggal])
   @@index([barangId])
   @@index([lokasiId])
+  @@index([transaksiKasirId])
   @@map("transaksi_keluar")
 }
 
@@ -263,8 +301,8 @@ model JurnalDetail {
   id            String   @id @default(cuid())
   jurnalId      String
   akunId        String
-  debit         Float    @default(0)
-  kredit        Float    @default(0)
+  debit         Decimal  @default(0) @db.Decimal(15, 2)
+  kredit        Decimal  @default(0) @db.Decimal(15, 2)
   deskripsi     String?
   createdAt     DateTime @default(now())
 
@@ -301,7 +339,7 @@ model SaldoAwal {
   id        String   @id @default(cuid())
   akunId    String
   periodeId String
-  saldo     Float    @default(0)
+  saldo     Decimal  @default(0) @db.Decimal(15, 2)
   createdAt DateTime @default(now())
 
   akun      Akun            @relation(fields: [akunId], references: [id])
@@ -355,7 +393,7 @@ model Pengeluaran {
   tanggal           DateTime @default(now())
   kategori          KategoriPengeluaran
   deskripsi         String
-  jumlah            Float
+  jumlah            Decimal  @db.Decimal(15, 2)
   penerima          String
   metodePembayaran  String   @default("tunai")
   catatan           String?
@@ -389,4 +427,120 @@ model FinancialAuditLog {
   @@index([changedBy])
   @@index([changedAt])
   @@map("financial_audit_log")
+}
+
+// Debt Management (Hutang - Accounts Payable)
+model Hutang {
+  id                String   @id @default(cuid())
+  nomorHutang       String   @unique
+  tanggalHutang     DateTime @default(now())
+  transaksiMasukId  String?  @unique
+  supplierId        String?  // Link to Supplier
+  deskripsi         String   // Deskripsi barang yang dibeli
+  totalHutang       Decimal  @db.Decimal(15, 2)
+  totalBayar        Decimal  @default(0) @db.Decimal(15, 2)
+  sisaHutang        Decimal  @db.Decimal(15, 2)
+  status            StatusHutangPiutang @default(BELUM_LUNAS)
+  jatuhTempo        DateTime?
+  catatan           String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  pembayaranHutang  PembayaranHutang[]
+  supplier          Supplier? @relation(fields: [supplierId], references: [id])
+  transaksiMasuk    TransaksiMasuk? @relation(fields: [transaksiMasukId], references: [id])
+  
+  @@index([tanggalHutang])
+  @@index([status])
+  @@index([transaksiMasukId])
+  @@index([supplierId])
+  @@map("hutang")
+}
+
+// Receivables Management (Piutang - Accounts Receivable)
+model Piutang {
+  id                String   @id @default(cuid())
+  nomorPiutang      String   @unique
+  tanggalPiutang    DateTime @default(now())
+  transaksiKasirId  String?  @unique
+  namaPelanggan     String
+  nomorHp           String?
+  alamat            String?
+  deskripsi         String   // Deskripsi barang yang dijual
+  totalPiutang      Decimal  @db.Decimal(15, 2)
+  totalBayar        Decimal  @default(0) @db.Decimal(15, 2)
+  sisaPiutang       Decimal  @db.Decimal(15, 2)
+  status            StatusHutangPiutang @default(BELUM_LUNAS)
+  jatuhTempo        DateTime?
+  catatan           String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  
+  pembayaranPiutang PembayaranPiutang[]
+  transaksiKasir    TransaksiKasir? @relation(fields: [transaksiKasirId], references: [id])
+  
+  @@index([tanggalPiutang])
+  @@index([status])
+  @@index([transaksiKasirId])
+  @@map("piutang")
+}
+
+// Payment History for Hutang
+model PembayaranHutang {
+  id              String   @id @default(cuid())
+  hutangId        String
+  tanggalBayar    DateTime @default(now())
+  jumlahBayar     Decimal  @db.Decimal(15, 2)
+  metodePembayaran String  @default("tunai")
+  catatan         String?
+  createdAt       DateTime @default(now())
+  
+  hutang          Hutang   @relation(fields: [hutangId], references: [id])
+  
+  @@index([hutangId])
+  @@index([tanggalBayar])
+  @@map("pembayaran_hutang")
+}
+
+// Payment History for Piutang
+model PembayaranPiutang {
+  id              String   @id @default(cuid())
+  piutangId       String
+  tanggalBayar    DateTime @default(now())
+  jumlahBayar     Decimal  @db.Decimal(15, 2)
+  metodePembayaran String  @default("tunai")
+  catatan         String?
+  createdAt       DateTime @default(now())
+  
+  piutang         Piutang  @relation(fields: [piutangId], references: [id])
+  
+  @@index([piutangId])
+  @@index([tanggalBayar])
+  @@map("pembayaran_piutang")
+}
+
+enum StatusHutangPiutang {
+  BELUM_LUNAS
+  LUNAS
+  JATUH_TEMPO
+}
+
+// Store Settings for Receipt Customization
+model SettingsToko {
+  id              String   @id @default(cuid())
+  namaToko        String
+  alamat          String?
+  nomorTelepon    String?
+  email           String?
+  website         String?
+  tagline         String?   // Motto/slogan toko
+  footerText      String?   // Teks di footer struk (e.g., "Terima kasih atas kunjungan Anda")
+  showLogo        Boolean  @default(false)
+  logoUrl         String?
+  pajak           Decimal  @default(0) @db.Decimal(5, 2) // Persentase pajak (e.g., 10.00 untuk 10%)
+  includePajak    Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("settings_toko")
 }

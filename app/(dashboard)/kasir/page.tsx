@@ -28,7 +28,11 @@ import {
 } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { StyledTabs, StyledTabsList, StyledTabsTrigger } from "@/components/ui/styled-tabs";
+import {
+  StyledTabs,
+  StyledTabsList,
+  StyledTabsTrigger,
+} from "@/components/ui/styled-tabs";
 import {
   Plus,
   Minus,
@@ -41,9 +45,13 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 import { CartItem } from "@/types";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Textarea } from "@/components/ui/textarea";
+import { printReceipt, formatReceiptData } from "@/lib/receipt-printer";
 
 interface Barang {
   id: string;
@@ -76,6 +84,24 @@ export default function KasirPage() {
   const [cartMinimized, setCartMinimized] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [sortBy, setSortBy] = useState("default");
+  // Store settings for receipt
+  const [storeSettings, setStoreSettings] = useState<any>(null);
+  // Data pelanggan untuk kredit
+  const [dataPelanggan, setDataPelanggan] = useState({
+    nama: "",
+    nomorHp: "",
+    alamat: "",
+  });
+  // Pending pickup (barang belum diambil)
+  const [belumDiambil, setBelumDiambil] = useState(false);
+  const [dataPendingPickup, setDataPendingPickup] = useState({
+    nama: "",
+    nomorHp: "",
+    catatan: "",
+  });
+  // Nama customer dan catatan penjualan untuk semua tipe pembayaran
+  const [namaCustomer, setNamaCustomer] = useState("");
+  const [catatanPenjualan, setCatatanPenjualan] = useState("");
 
   // Calculations
   const subtotal = cart.reduce((sum, item) => sum + item.subtotal, 0);
@@ -114,7 +140,19 @@ export default function KasirPage() {
 
   useEffect(() => {
     fetchBarang();
+    fetchStoreSettings();
   }, []);
+
+  // Auto-set jumlah bayar when payment method is transfer or kredit
+  useEffect(() => {
+    if (
+      (metodePembayaran === "transfer" || metodePembayaran === "kredit") &&
+      cart.length > 0
+    ) {
+      setJumlahBayar(total);
+      setJumlahBayarDisplay(formatRupiah(total));
+    }
+  }, [metodePembayaran, total, cart.length]);
 
   async function fetchBarang() {
     try {
@@ -123,6 +161,26 @@ export default function KasirPage() {
       setBarang(data);
     } catch (error) {
       toast.error("Gagal memuat data barang");
+    }
+  }
+
+  async function fetchStoreSettings() {
+    try {
+      const response = await fetch("/api/settings/toko");
+      const data = await response.json();
+      setStoreSettings(data);
+    } catch (error) {
+      console.error("Failed to fetch store settings:", error);
+      // Use default settings if fetch fails
+      setStoreSettings({
+        namaToko: "Toko Anda",
+        alamat: "",
+        nomorTelepon: "",
+        tagline: "",
+        footerText: "Terima kasih atas kunjungan Anda",
+        pajak: 0,
+        includePajak: false,
+      });
     }
   }
 
@@ -161,8 +219,14 @@ export default function KasirPage() {
     if (!item) return;
 
     // Prevent invalid or empty values
-    if (isNaN(newQty) || newQty < 1) {
-      toast.error("Jumlah minimal adalah 1");
+    if (isNaN(newQty) || newQty <= 0) {
+      toast.error("Jumlah minimal adalah 0.25");
+      return;
+    }
+
+    // Validate minimum quantity (0.25)
+    if (newQty < 0.25) {
+      toast.error("Jumlah minimal adalah 0.25");
       return;
     }
 
@@ -214,9 +278,23 @@ export default function KasirPage() {
       return;
     }
 
-    if (jumlahBayar < total) {
+    if (metodePembayaran === "tunai" && jumlahBayar < total) {
       toast.error("Jumlah bayar kurang dari total");
       return;
+    }
+
+    if (metodePembayaran === "kredit") {
+      if (!dataPelanggan.nama.trim()) {
+        toast.error("Nama pelanggan harus diisi untuk transaksi kredit");
+        return;
+      }
+    }
+
+    if (belumDiambil) {
+      if (!dataPendingPickup.nama.trim()) {
+        toast.error("Nama pelanggan harus diisi untuk barang belum diambil");
+        return;
+      }
     }
 
     setConfirmPaymentDialog(true);
@@ -244,6 +322,24 @@ export default function KasirPage() {
           metodePembayaran,
           jumlahBayar,
           kembalian,
+          // Data pelanggan untuk kredit
+          namaPelanggan:
+            metodePembayaran === "kredit"
+              ? dataPelanggan.nama
+              : belumDiambil
+                ? dataPendingPickup.nama
+                : namaCustomer || null,
+          nomorHpPelanggan:
+            metodePembayaran === "kredit"
+              ? dataPelanggan.nomorHp
+              : belumDiambil
+                ? dataPendingPickup.nomorHp
+                : null,
+          alamatPelanggan:
+            metodePembayaran === "kredit" ? dataPelanggan.alamat : null,
+          // Pending pickup data
+          belumDiambil,
+          catatan: belumDiambil ? dataPendingPickup.catatan : catatanPenjualan || null,
         }),
       });
 
@@ -268,12 +364,33 @@ export default function KasirPage() {
       setCart([]);
       setJumlahBayar(0);
       setJumlahBayarDisplay("");
+      setDataPelanggan({ nama: "", nomorHp: "", alamat: "" });
+      setDataPendingPickup({ nama: "", nomorHp: "", catatan: "" });
+      setBelumDiambil(false);
+      setNamaCustomer("");
+      setCatatanPenjualan("");
+      setMetodePembayaran("tunai");
       fetchBarang(); // Refresh stock
       toast.success("Transaksi berhasil!");
     } catch (error: any) {
       toast.error(error.message);
     } finally {
       setLoading(false);
+    }
+  }
+
+  function handlePrintReceipt() {
+    if (!lastTransaction || !storeSettings) {
+      toast.error("Data transaksi atau pengaturan toko tidak tersedia");
+      return;
+    }
+
+    try {
+      const receiptData = formatReceiptData(lastTransaction, storeSettings);
+      printReceipt(receiptData, storeSettings);
+      toast.success("Struk sedang dicetak...");
+    } catch (error: any) {
+      toast.error(error.message || "Gagal mencetak struk");
     }
   }
 
@@ -396,7 +513,9 @@ export default function KasirPage() {
               <CardContent className="flex-1 overflow-y-auto">
                 {paginatedBarang.length === 0 && (
                   <div className="text-center text-muted-foreground py-8 flex items-center justify-center gap-2">
-                    <span>Tidak ada barang "{search}" yang ditemukan</span>
+                    <span>
+                      Tidak ada barang &quot;{search}&quot; yang ditemukan
+                    </span>
                   </div>
                 )}
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
@@ -596,28 +715,21 @@ export default function KasirPage() {
                                   // Don't update if empty or invalid
                                   if (value === "") return;
 
-                                  const numValue = parseInt(value);
-                                  if (!isNaN(numValue) && numValue >= 1) {
+                                  const numValue = parseFloat(value);
+                                  if (!isNaN(numValue) && numValue >= 0.25) {
                                     updateQuantity(item.barangId, numValue);
                                   }
                                 }}
-                                onKeyDown={(e) => {
-                                  // Prevent deletion to 0 or negative
-                                  if (
-                                    e.key === "Backspace" ||
-                                    e.key === "Delete"
-                                  ) {
-                                    const input = e.currentTarget;
-                                    if (
-                                      input.value === "1" ||
-                                      input.value.length <= 1
-                                    ) {
-                                      e.preventDefault();
-                                    }
+                                onBlur={(e) => {
+                                  // Ensure minimum value on blur
+                                  const value = parseFloat(e.target.value);
+                                  if (isNaN(value) || value < 0.25) {
+                                    updateQuantity(item.barangId, 0.25);
                                   }
                                 }}
                                 className="w-16 text-center text-sm font-medium"
-                                min={1}
+                                min={0.25}
+                                step={0.25}
                               />
                               <Button
                                 size="icon"
@@ -653,28 +765,222 @@ export default function KasirPage() {
             <Card>
               <CardContent className="flex-1 flex flex-col">
                 {cart.length > 0 && (
-                  <div className="space-y-2">
-                    <Label htmlFor="bayar">Jumlah Bayar</Label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-3 text-sm text-muted-foreground">
-                        Rp
-                      </span>
-                      <Input
-                        id="bayar"
-                        type="text"
-                        inputMode="numeric"
-                        value={jumlahBayarDisplay}
-                        onChange={(e) =>
-                          handleJumlahBayarChange(e.target.value)
+                  <div className="space-y-4">
+                    {/* Tipe Pembayaran */}
+                    <div className="space-y-2">
+                      <Label htmlFor="tipe-pembayaran">Tipe Pembayaran</Label>
+                      <Select
+                        value={metodePembayaran}
+                        onValueChange={setMetodePembayaran}
+                      >
+                        <SelectTrigger id="tipe-pembayaran">
+                          <SelectValue placeholder="Pilih tipe pembayaran" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="tunai">Tunai</SelectItem>
+                          <SelectItem value="transfer">Transfer</SelectItem>
+                          <SelectItem value="kredit">Kredit</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* Form Data Pelanggan untuk Kredit */}
+                    {metodePembayaran === "kredit" && (
+                      <div className="space-y-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
+                        <div className="text-sm font-medium text-yellow-800">
+                          Data Pelanggan Kredit
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="nama-pelanggan">
+                            Nama Pelanggan *
+                          </Label>
+                          <Input
+                            id="nama-pelanggan"
+                            value={dataPelanggan.nama}
+                            onChange={(e) =>
+                              setDataPelanggan({
+                                ...dataPelanggan,
+                                nama: e.target.value,
+                              })
+                            }
+                            placeholder="Nama lengkap pelanggan"
+                            required
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="nomor-hp">Nomor HP</Label>
+                          <Input
+                            id="nomor-hp"
+                            value={dataPelanggan.nomorHp}
+                            onChange={(e) =>
+                              setDataPelanggan({
+                                ...dataPelanggan,
+                                nomorHp: e.target.value,
+                              })
+                            }
+                            placeholder="08xxxxxxxxxx"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="alamat">Alamat</Label>
+                          <Input
+                            id="alamat"
+                            value={dataPelanggan.alamat}
+                            onChange={(e) =>
+                              setDataPelanggan({
+                                ...dataPelanggan,
+                                alamat: e.target.value,
+                              })
+                            }
+                            placeholder="Alamat lengkap"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Form Nama Customer dan Catatan Penjualan untuk semua tipe pembayaran */}
+                    {metodePembayaran !== "kredit" && !belumDiambil && (
+                      <div className="space-y-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <div className="text-sm font-medium text-blue-800">
+                          Informasi Pelanggan (Opsional)
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="nama-customer">Nama Customer</Label>
+                          <Input
+                            id="nama-customer"
+                            value={namaCustomer}
+                            onChange={(e) => setNamaCustomer(e.target.value)}
+                            placeholder="Nama customer (opsional)"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="catatan-penjualan">
+                            Catatan Penjualan
+                          </Label>
+                          <Textarea
+                            id="catatan-penjualan"
+                            value={catatanPenjualan}
+                            onChange={(e) =>
+                              setCatatanPenjualan(e.target.value)
+                            }
+                            placeholder="Catatan tambahan untuk transaksi ini..."
+                            rows={2}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Checkbox Barang Belum Diambil */}
+                    <div className="flex items-center space-x-2 p-3 border rounded-lg bg-gray-50">
+                      <Checkbox
+                        id="belum-diambil"
+                        checked={belumDiambil}
+                        onCheckedChange={(checked) =>
+                          setBelumDiambil(checked === true)
                         }
-                        placeholder="0"
-                        className="pl-10 text-2xl"
                       />
+                      <Label
+                        htmlFor="belum-diambil"
+                        className="flex items-center gap-2 cursor-pointer"
+                      >
+                        <Package className="h-4 w-4 text-orange-600" />
+                        <span className="text-sm font-medium">
+                          Barang belum diambil
+                        </span>
+                      </Label>
+                    </div>
+
+                    {/* Form Data Pending Pickup */}
+                    {belumDiambil && (
+                      <div className="space-y-3 p-3 bg-orange-50 border border-orange-200 rounded-lg">
+                        <div className="text-sm font-medium text-orange-800">
+                          Data Pengambilan Barang
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="pickup-nama">Nama Pelanggan *</Label>
+                          <Input
+                            id="pickup-nama"
+                            value={dataPendingPickup.nama}
+                            onChange={(e) =>
+                              setDataPendingPickup({
+                                ...dataPendingPickup,
+                                nama: e.target.value,
+                              })
+                            }
+                            placeholder="Nama lengkap pelanggan"
+                            required
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="pickup-hp">Nomor Telepon</Label>
+                          <Input
+                            id="pickup-hp"
+                            value={dataPendingPickup.nomorHp}
+                            onChange={(e) =>
+                              setDataPendingPickup({
+                                ...dataPendingPickup,
+                                nomorHp: e.target.value,
+                              })
+                            }
+                            placeholder="08xxxxxxxxxx"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="pickup-catatan">Catatan</Label>
+                          <Textarea
+                            id="pickup-catatan"
+                            value={dataPendingPickup.catatan}
+                            onChange={(e) =>
+                              setDataPendingPickup({
+                                ...dataPendingPickup,
+                                catatan: e.target.value,
+                              })
+                            }
+                            placeholder="Catatan tambahan untuk pengambilan..."
+                            rows={2}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Jumlah Bayar */}
+                    <div className="space-y-2">
+                      <Label htmlFor="bayar">Jumlah Bayar</Label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-3 text-sm text-muted-foreground">
+                          Rp
+                        </span>
+                        <Input
+                          id="bayar"
+                          type="text"
+                          inputMode="numeric"
+                          value={jumlahBayarDisplay}
+                          onChange={(e) =>
+                            handleJumlahBayarChange(e.target.value)
+                          }
+                          placeholder="0"
+                          className="pl-10 text-2xl"
+                          disabled={
+                            metodePembayaran === "transfer" ||
+                            metodePembayaran === "kredit"
+                          }
+                        />
+                      </div>
+                      {metodePembayaran === "transfer" && (
+                        <p className="text-xs text-muted-foreground">
+                          Jumlah bayar otomatis sesuai total pembayaran
+                        </p>
+                      )}
+                      {metodePembayaran === "kredit" && (
+                        <p className="text-xs text-yellow-700">
+                          Transaksi kredit akan masuk ke daftar piutang
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {jumlahBayar > 0 && (
+                {jumlahBayar > 0 && metodePembayaran === "tunai" && (
                   <div className="flex flex-col justify-between text-sm mt-5">
                     <span>Kembalian:</span>
                     <span
@@ -692,7 +998,11 @@ export default function KasirPage() {
                 <Button
                   className="w-full mt-4"
                   onClick={openConfirmPayment}
-                  disabled={loading || cart.length === 0 || kembalian < 0}
+                  disabled={
+                    loading ||
+                    cart.length === 0 ||
+                    (metodePembayaran === "tunai" && kembalian < 0)
+                  }
                 >
                   <ShoppingCart className="mr-2 h-4 w-4" />
                   Bayar
@@ -756,6 +1066,23 @@ export default function KasirPage() {
             {/* Payment Details */}
             <div className="space-y-2 p-4 bg-gray-50 rounded-lg">
               <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Tanggal Pembelian:</span>
+                <span className="font-medium">
+                  {new Date().toLocaleDateString("id-ID", {
+                    weekday: "long",
+                    year: "numeric",
+                    month: "long",
+                    day: "numeric",
+                  })}
+                </span>
+              </div>
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-600">Tipe Pembayaran:</span>
+                <span className="font-bold text-lg capitalize">
+                  {metodePembayaran}
+                </span>
+              </div>
+              <div className="flex justify-between text-sm">
                 <span className="text-gray-600">Total Belanja:</span>
                 <span className="font-bold text-lg">
                   Rp {total.toLocaleString("id-ID")}
@@ -767,13 +1094,51 @@ export default function KasirPage() {
                   Rp {jumlahBayar.toLocaleString("id-ID")}
                 </span>
               </div>
-              <div className="border-t pt-2 flex justify-between">
-                <span className="text-gray-600">Kembalian:</span>
-                <span className="font-bold text-xl text-green-600">
-                  Rp {kembalian.toLocaleString("id-ID")}
-                </span>
-              </div>
+              {metodePembayaran === "tunai" && (
+                <div className="border-t pt-2 flex justify-between">
+                  <span className="text-gray-600">Kembalian:</span>
+                  <span className="font-bold text-xl text-green-600">
+                    Rp {kembalian.toLocaleString("id-ID")}
+                  </span>
+                </div>
+              )}
             </div>
+
+            {/* Pending Pickup Info */}
+            {belumDiambil && (
+              <div className="space-y-2 p-4 bg-orange-50 border border-orange-200 rounded-lg">
+                <div className="flex items-center gap-2 mb-2">
+                  <Package className="h-5 w-5 text-orange-600" />
+                  <span className="font-medium text-orange-800">
+                    Barang Belum Diambil
+                  </span>
+                </div>
+                <div className="space-y-1 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">Nama:</span>
+                    <span className="font-medium">
+                      {dataPendingPickup.nama}
+                    </span>
+                  </div>
+                  {dataPendingPickup.nomorHp && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-600">No. Telepon:</span>
+                      <span className="font-medium">
+                        {dataPendingPickup.nomorHp}
+                      </span>
+                    </div>
+                  )}
+                  {dataPendingPickup.catatan && (
+                    <div className="flex flex-col">
+                      <span className="text-gray-600">Catatan:</span>
+                      <span className="font-medium text-orange-700">
+                        {dataPendingPickup.catatan}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="flex gap-2">
               <Button
@@ -965,10 +1330,19 @@ export default function KasirPage() {
                 </div>
               </div>
               <div className="flex gap-2 w-fit justify-end">
-                <Button variant="outline" className="w-fit">
+                <Button
+                  variant="outline"
+                  className="w-fit"
+                  onClick={() => setReceiptDialog(false)}
+                >
                   Tutup
                 </Button>
-                <Button variant="default" className="w-fit">
+                <Button
+                  variant="default"
+                  className="w-fit"
+                  onClick={() => handlePrintReceipt()}
+                >
+                  <Receipt className="mr-2 h-4 w-4" />
                   Cetak Struk
                 </Button>
               </div>

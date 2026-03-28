@@ -22,6 +22,7 @@ import {
   BookOpen,
   Scale,
   Lock,
+  DollarSign,
 } from "lucide-react";
 
 import {
@@ -43,6 +44,7 @@ import {
 } from "@/components/ui/collapsible";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { hasPermission } from "@/lib/permissions";
 
 const menuItems = [
@@ -64,23 +66,35 @@ const menuItems = [
     icon: Package,
     permission: "canAccessInventaris" as const,
   },
+  // {
+  //   title: "Kalkulator Rabat",
+  //   href: "/kalkulator-rabat",
+  //   icon: Calculator,
+  //   permission: "canAccessInventaris" as const,
+  // },
+  // {
+  //   title: "Retur Pembelian",
+  //   href: "/retur-pembelian",
+  //   icon: RotateCcw,
+  //   permission: "canAccessInventaris" as const,
+  // },
+  // {
+  //   title: "Retur Penjualan",
+  //   href: "/retur-penjualan",
+  //   icon: RotateCcw,
+  //   permission: "canAccessKasir" as const,
+  // },
   {
-    title: "Kalkulator Rabat",
-    href: "/kalkulator-rabat",
-    icon: Calculator,
+    title: "Supplier",
+    href: "/supplier",
+    icon: Package,
     permission: "canAccessInventaris" as const,
   },
   {
-    title: "Retur Pembelian",
-    href: "/retur-pembelian",
-    icon: RotateCcw,
-    permission: "canAccessInventaris" as const,
-  },
-  {
-    title: "Retur Penjualan",
-    href: "/retur-penjualan",
-    icon: RotateCcw,
-    permission: "canAccessKasir" as const,
+    title: "Hutang & Piutang",
+    href: "/hutang-piutang",
+    icon: DollarSign,
+    permission: "canAccessAkuntansi" as const,
   },
   {
     title: "Akuntansi",
@@ -129,9 +143,27 @@ const menuItems = [
         icon: FileText,
       },
       {
+        title: "Arus Kas",
+        href: "/akuntansi/cash-flow",
+        icon: TrendingUp,
+      },
+      {
         title: "Penutupan",
         href: "/akuntansi/penutupan",
         icon: Lock,
+      },
+    ],
+  },
+  {
+    title: "Pengaturan",
+    href: "/settings",
+    icon: Settings,
+    permission: "canAccessTransaksi" as const,
+    submenu: [
+      {
+        title: "Pengaturan Toko",
+        href: "/settings/toko",
+        icon: Settings,
       },
     ],
   },
@@ -141,12 +173,34 @@ export function AppSidebar() {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [openSubmenu, setOpenSubmenu] = React.useState<string | null>(null);
+  const [hutangPiutangCount, setHutangPiutangCount] = React.useState<number>(0);
 
   const filteredMenuItems = menuItems.filter((item) =>
     session?.user?.role
       ? hasPermission(session.user.role, item.permission)
       : false,
   );
+
+  // Fetch hutang/piutang count for badge
+  React.useEffect(() => {
+    async function fetchHutangPiutangCount() {
+      try {
+        const response = await fetch("/api/hutang-piutang/count");
+        if (response.ok) {
+          const data = await response.json();
+          setHutangPiutangCount(data.total);
+        }
+      } catch (error) {
+        // Silently fail - badge just won't show
+      }
+    }
+    if (session?.user) {
+      fetchHutangPiutangCount();
+      // Refresh every 30 seconds
+      const interval = setInterval(fetchHutangPiutangCount, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [session?.user]);
 
   // Auto-open submenu if current path matches (only on mount)
   React.useEffect(() => {
@@ -244,6 +298,15 @@ export function AppSidebar() {
                       <item.icon className="h-4 w-4 text-white" />
                     </div>
                     <span className="text-gray-900">{item.title}</span>
+                    {item.href === "/hutang-piutang" &&
+                      hutangPiutangCount > 0 && (
+                        <Badge
+                          variant="destructive"
+                          className="ml-auto h-5 min-w-5 px-1.5 text-xs font-bold"
+                        >
+                          {hutangPiutangCount}
+                        </Badge>
+                      )}
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
